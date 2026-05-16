@@ -10,6 +10,7 @@ import {
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { AppLayout } from "@/components/AppLayout";
 
 export const Route = createFileRoute("/settings")({
   component: SettingsPage,
@@ -66,7 +67,8 @@ function SettingsPage() {
   };
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-6">
+    <AppLayout>
+      <div className="mx-auto max-w-6xl px-4 py-6">
       <div className="mb-6">
         <h1 className="text-2xl font-semibold">Settings</h1>
         <p className="text-sm text-muted-foreground">
@@ -168,6 +170,7 @@ function SettingsPage() {
           Saved locations are stored locally in this browser. They do not sync across devices yet.
         </p>
       </Card>
-    </div>
+      </div>
+    </AppLayout>
   );
 }
