@@ -93,6 +93,8 @@ export interface NewTripInput {
   endPurpose?: RouteType;
   startConfidence?: "high" | "medium" | "low";
   endConfidence?: "high" | "medium" | "low";
+  startSource?: string;
+  endSource?: string;
 }
 
 function buildTrip(input: NewTripInput): Trip {
@@ -118,6 +120,8 @@ function buildTrip(input: NewTripInput): Trip {
     endPurpose: input.endPurpose,
     startConfidence: input.startConfidence,
     endConfidence: input.endConfidence,
+    startSource: input.startSource,
+    endSource: input.endSource,
   };
 }
 

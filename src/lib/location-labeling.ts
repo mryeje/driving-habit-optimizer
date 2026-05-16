@@ -1,11 +1,29 @@
 import type { RouteType } from "./sample-data";
 import type { NewTripInput } from "./trips-store";
+import { getLocationOverride, saveLocationOverride, shouldAutoSaveLocation } from "./location-overrides";
 
 const CLUSTER_RADIUS_M = 140;
-const CACHE_PREFIX = "dho-location-label:";
-const LOOKUP_DELAY_MS = 1100;
+
+// New cache version so old bad guesses like nearby parks do not keep coming back.
+const CACHE_PREFIX = "dho-location-label-v3:";
+
+const LOOKUP_DELAY_MS = 700;
+const POI_RADIUS_M = 750;
+const MAX_LOOKUP_CLUSTERS = 10;
+const OVERPASS_TIMEOUT_MS = 4500;
+const NOMINATIM_TIMEOUT_MS = 3500;
 
 type Confidence = "high" | "medium" | "low";
+
+type LabelSource =
+  | "time-pattern"
+  | "cache"
+  | "overpass"
+  | "nominatim"
+  | "fallback"
+  | "softened"
+  | "user-override"
+  | "auto-saved";
 
 interface LocationPoint {
   tripIndex: number;
@@ -15,6 +33,7 @@ interface LocationPoint {
   label: string;
   purpose?: RouteType;
   confidence?: Confidence;
+  source?: string;
   date: string;
   time: string;
 }
@@ -27,7 +46,7 @@ interface Cluster {
   label: string;
   purpose: RouteType;
   confidence: Confidence;
-  source: "time-pattern" | "cache" | "nominatim" | "fallback";
+  source: LabelSource;
 }
 
 interface NominatimResponse {
@@ -36,6 +55,30 @@ interface NominatimResponse {
   category?: string;
   type?: string;
   address?: Record<string, string>;
+}
+
+interface OverpassElement {
+  type: string;
+  id: number;
+  lat?: number;
+  lon?: number;
+  center?: {
+    lat: number;
+    lon: number;
+  };
+  tags?: Record<string, string>;
+}
+
+interface OverpassResponse {
+  elements?: OverpassElement[];
+}
+
+interface LabelResult {
+  label: string;
+  purpose: RouteType;
+  confidence: Confidence;
+  source: LabelSource;
+  fromCache: boolean;
 }
 
 export interface LocationLabelingResult {
@@ -62,6 +105,20 @@ function haversineM(lat1: number, lon1: number, lat2: number, lon2: number) {
     Math.cos(p1) * Math.cos(p2) * Math.sin(d2 / 2) ** 2;
 
   return 2 * r * Math.asin(Math.sqrt(a));
+}
+
+async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: number) {
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    return await fetch(url, {
+      ...options,
+      signal: controller.signal,
+    });
+  } finally {
+    window.clearTimeout(timeout);
+  }
 }
 
 function cacheKey(lat: number, lon: number) {
@@ -92,7 +149,7 @@ function inferPurpose(label: string, extra = ""): RouteType {
     return "school";
   }
 
-  if (["doctor", "clinic", "hospital", "medical", "dentist"].some((x) => l.includes(x))) {
+  if (["doctor", "clinic", "hospital", "medical", "dentist", "healthcare"].some((x) => l.includes(x))) {
     return "medical";
   }
 
@@ -125,6 +182,7 @@ function inferPurpose(label: string, extra = ""): RouteType {
       "irving",
       "ultramar",
       "petro-canada",
+      "shop",
     ].some((x) => l.includes(x))
   ) {
     return "errand";
@@ -145,6 +203,50 @@ function chooseRouteType(startPurpose: RouteType, endPurpose: RouteType, raw: Ro
   if (startPurpose === "home" && endPurpose === "home") return "home";
 
   return raw === "unknown" ? "unknown" : raw;
+}
+
+function isWeekend(date: string) {
+  const d = new Date(`${date}T00:00:00`);
+  const day = d.getDay();
+  return day === 0 || day === 6;
+}
+
+function clusterSchoolPattern(cluster: Cluster) {
+  let score = 0;
+
+  for (const point of cluster.points) {
+    const hour = parseInt(point.time.slice(0, 2), 10);
+    const weekday = !isWeekend(point.date);
+
+    if (!weekday) continue;
+
+    // Morning drop-off.
+    if (hour >= 7 && hour <= 9) score += 2;
+
+    // Lunch / pickup / school-day movement.
+    if (hour >= 11 && hour <= 15) score += 1.5;
+
+    // After school.
+    if (hour >= 15 && hour <= 17) score += 1;
+  }
+
+  if (cluster.points.length >= 3) score += 2;
+  if (cluster.points.length >= 6) score += 2;
+
+  return score;
+}
+
+function clusterRecreationPattern(cluster: Cluster) {
+  let score = 0;
+
+  for (const point of cluster.points) {
+    const hour = parseInt(point.time.slice(0, 2), 10);
+
+    if (isWeekend(point.date)) score += 2;
+    if (hour >= 17 || hour <= 6) score += 1.5;
+  }
+
+  return score;
 }
 
 function labelFromNominatim(data: NominatimResponse, fallback: string) {
@@ -178,10 +280,31 @@ function labelFromNominatim(data: NominatimResponse, fallback: string) {
   return fallback;
 }
 
+function confidenceFromDistance(distanceM: number, purpose: RouteType, schoolPatternScore: number): Confidence {
+  if (distanceM <= 150) return "high";
+  if (distanceM <= 350) return "medium";
+
+  // A school slightly farther away can still be plausible if the timing pattern screams school.
+  if (purpose === "school" && distanceM <= 750 && schoolPatternScore >= 4) return "medium";
+
+  return "low";
+}
+
 function confidenceFromLabel(label: string, fallbackLabel: string): Confidence {
   if (!label || label === fallbackLabel) return "low";
   if (label.startsWith("Near ")) return "medium";
   return "medium";
+}
+
+function softenLowConfidenceLabel(label: string, confidence: Confidence, source: LabelSource): { label: string; source: LabelSource } {
+  if (confidence !== "low") return { label, source };
+  if (label.startsWith("Area near ")) return { label, source };
+
+  // Do not present far/weak POI matches as certain facts.
+  return {
+    label: `Area near ${label}`,
+    source: "softened",
+  };
 }
 
 function buildClusters(trips: NewTripInput[]): Cluster[] {
@@ -197,6 +320,7 @@ function buildClusters(trips: NewTripInput[]): Cluster[] {
         label: trip.startLabel,
         purpose: trip.startPurpose,
         confidence: trip.startConfidence,
+        source: trip.startSource,
         date: trip.date,
         time: trip.departure,
       });
@@ -211,6 +335,7 @@ function buildClusters(trips: NewTripInput[]): Cluster[] {
         label: trip.endLabel,
         purpose: trip.endPurpose,
         confidence: trip.endConfidence,
+        source: trip.endSource,
         date: trip.date,
         time: trip.arrival,
       });
@@ -238,7 +363,7 @@ function buildClusters(trips: NewTripInput[]): Cluster[] {
         label: point.label,
         purpose: point.purpose ?? inferPurpose(point.label),
         confidence: point.confidence ?? "low",
-        source: "fallback",
+        source: (point.source as any) ?? "fallback",
       });
     } else {
       match.points.push(point);
@@ -278,28 +403,152 @@ function detectHome(clusters: Cluster[]) {
   }
 }
 
-async function lookupCluster(cluster: Cluster): Promise<{ label: string; purpose: RouteType; confidence: Confidence; source: Cluster["source"]; fromCache: boolean } | null> {
-  const key = cacheKey(cluster.lat, cluster.lon);
+function overpassQuery(lat: number, lon: number) {
+  return `
+[out:json][timeout:8];
+(
+  node(around:${POI_RADIUS_M},${lat},${lon})["name"]["amenity"];
+  node(around:${POI_RADIUS_M},${lat},${lon})["name"]["shop"];
+  node(around:${POI_RADIUS_M},${lat},${lon})["name"]["leisure"];
+  node(around:${POI_RADIUS_M},${lat},${lon})["name"]["tourism"];
+  node(around:${POI_RADIUS_M},${lat},${lon})["name"]["healthcare"];
+  node(around:${POI_RADIUS_M},${lat},${lon})["name"]["office"];
 
-  try {
-    const cached = localStorage.getItem(key);
-    if (cached) {
-      const parsed = JSON.parse(cached) as { label: string; purpose: RouteType; confidence: Confidence };
-      return { ...parsed, source: "cache", fromCache: true };
-    }
-  } catch {
-    // ignore cache parse errors
-  }
+  way(around:${POI_RADIUS_M},${lat},${lon})["name"]["amenity"];
+  way(around:${POI_RADIUS_M},${lat},${lon})["name"]["shop"];
+  way(around:${POI_RADIUS_M},${lat},${lon})["name"]["leisure"];
+  way(around:${POI_RADIUS_M},${lat},${lon})["name"]["tourism"];
+  way(around:${POI_RADIUS_M},${lat},${lon})["name"]["healthcare"];
+  way(around:${POI_RADIUS_M},${lat},${lon})["name"]["office"];
+);
+out center 25;
+`;
+}
 
+function poiExtraText(tags: Record<string, string>) {
+  return Object.entries(tags)
+    .map(([k, v]) => `${k}:${v}`)
+    .join(" ");
+}
+
+function isParkLike(label: string, tags: Record<string, string>) {
+  const l = `${label} ${poiExtraText(tags)}`.toLowerCase();
+
+  return (
+    l.includes(" park") ||
+    l.includes("playground") ||
+    l.includes("leisure:park") ||
+    l.includes("leisure:pitch")
+  );
+}
+
+function scorePoi(element: OverpassElement, cluster: Cluster) {
+  const tags = element.tags ?? {};
+  const name = tags.name ?? "";
+  const purpose = inferPurpose(name, poiExtraText(tags));
+
+  const lat = element.lat ?? element.center?.lat;
+  const lon = element.lon ?? element.center?.lon;
+
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || !name) return null;
+
+  const distanceM = haversineM(cluster.lat, cluster.lon, lat!, lon!);
+  const schoolPattern = clusterSchoolPattern(cluster);
+  const recreationPattern = clusterRecreationPattern(cluster);
+  const parkLike = isParkLike(name, tags);
+
+  let score = Math.max(0, 1500 - distanceM);
+
+  if (purpose === "school") score += 5000;
+  else if (purpose === "errand") score += 3000;
+  else if (purpose === "sports") score += 2600;
+  else if (purpose === "medical") score += 2600;
+  else score += 900;
+
+  // School-like repeated weekday timing should beat parks/roads/weak POIs.
+  if (purpose === "school" && schoolPattern >= 4) score += 5000;
+  if (purpose === "school" && cluster.points.length >= 3) score += 1500;
+
+  // Parks often sit near schools. Do not over-trust them unless the timing looks recreational.
+  if (parkLike && schoolPattern >= 4) score -= 4500;
+  if (parkLike && recreationPattern < 3) score -= 2200;
+  if (parkLike && recreationPattern >= 3) score += 1200;
+
+  // Far named POIs should not win unless they are schools with strong pattern support.
+  if (distanceM > 450 && !(purpose === "school" && schoolPattern >= 4)) score -= 2500;
+  if (distanceM > 650 && !(purpose === "school" && schoolPattern >= 5)) score -= 5000;
+
+  const confidence = confidenceFromDistance(distanceM, purpose, schoolPattern);
+
+  return {
+    label: name,
+    purpose,
+    distanceM,
+    confidence,
+    score,
+  };
+}
+
+async function lookupOverpass(cluster: Cluster) {
+  const query = overpassQuery(cluster.lat, cluster.lon);
+
+  const response = await fetchWithTimeout(
+    "https://overpass-api.de/api/interpreter",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+        Accept: "application/json",
+      },
+      body: new URLSearchParams({ data: query }).toString(),
+    },
+    OVERPASS_TIMEOUT_MS,
+  );
+
+  if (!response.ok) return null;
+
+  const data = (await response.json()) as OverpassResponse;
+  const elements = data.elements ?? [];
+
+  const scored = elements
+    .map((element) => scorePoi(element, cluster))
+    .filter((x): x is NonNullable<typeof x> => Boolean(x))
+    .sort((a, b) => b.score - a.score);
+
+  const best = scored[0];
+
+  if (!best) return null;
+
+  // Avoid bad far-away guesses from one-off clusters.
+  if (cluster.points.length < 2 && best.distanceM > 300) return null;
+
+  // Avoid extremely weak guesses.
+  if (best.confidence === "low" && best.score < 1800) return null;
+
+  const softened = softenLowConfidenceLabel(best.label, best.confidence, "overpass");
+
+  return {
+    label: softened.label,
+    purpose: best.purpose,
+    confidence: best.confidence,
+    source: softened.source === "softened" ? "softened" : "overpass",
+  };
+}
+
+async function lookupNominatim(cluster: Cluster) {
   const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
     cluster.lat,
   )}&lon=${encodeURIComponent(cluster.lon)}&zoom=18&addressdetails=1`;
 
-  const response = await fetch(url, {
-    headers: {
-      Accept: "application/json",
+  const response = await fetchWithTimeout(
+    url,
+    {
+      headers: {
+        Accept: "application/json",
+      },
     },
-  });
+    NOMINATIM_TIMEOUT_MS,
+  );
 
   if (!response.ok) return null;
 
@@ -307,16 +556,112 @@ async function lookupCluster(cluster: Cluster): Promise<{ label: string; purpose
   const label = labelFromNominatim(data, cluster.label);
   const purpose = inferPurpose(label, `${data.category ?? ""} ${data.type ?? ""} ${JSON.stringify(data.address ?? {})}`);
   const confidence = confidenceFromLabel(label, cluster.label);
+  const softened = softenLowConfidenceLabel(label, confidence, "nominatim");
 
-  const result = { label, purpose, confidence };
+  return {
+    label: softened.label,
+    purpose,
+    confidence,
+    source: softened.source === "softened" ? "softened" : "nominatim",
+  };
+}
+
+async function lookupCluster(cluster: Cluster): Promise<LabelResult | null> {
+  const key = cacheKey(cluster.lat, cluster.lon);
 
   try {
-    localStorage.setItem(key, JSON.stringify(result));
+    const cached = localStorage.getItem(key);
+    if (cached) {
+      const parsed = JSON.parse(cached) as {
+        label: string;
+        purpose: RouteType;
+        confidence: Confidence;
+        source?: LabelSource;
+      };
+
+      return {
+        label: parsed.label,
+        purpose: parsed.purpose,
+        confidence: parsed.confidence,
+        source: "cache",
+        fromCache: true,
+      };
+    }
   } catch {
-    // ignore storage errors
+    // ignore cache parse errors
   }
 
-  return { ...result, source: "nominatim", fromCache: false };
+  try {
+    const overpass = await lookupOverpass(cluster);
+
+    if (overpass) {
+      try {
+        localStorage.setItem(key, JSON.stringify(overpass));
+      } catch {
+        // ignore storage errors
+      }
+
+      return {
+        ...overpass,
+        fromCache: false,
+      };
+    }
+  } catch {
+    // fall back to Nominatim
+  }
+
+  try {
+    const nominatim = await lookupNominatim(cluster);
+
+    if (nominatim) {
+      try {
+        localStorage.setItem(key, JSON.stringify(nominatim));
+      } catch {
+        // ignore storage errors
+      }
+
+      return {
+        ...nominatim,
+        fromCache: false,
+      };
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
+
+function applySavedLocationOverrides(clusters: Cluster[]) {
+  for (const cluster of clusters) {
+    const override = getLocationOverride(cluster.lat, cluster.lon);
+    if (!override) continue;
+
+    cluster.label = override.label;
+    cluster.purpose = override.purpose;
+    cluster.confidence = override.confidence;
+    cluster.source = override.source;
+  }
+}
+
+function autoSaveHighConfidenceLocations(clusters: Cluster[]) {
+  for (const cluster of clusters) {
+    if (
+      shouldAutoSaveLocation({
+        label: cluster.label,
+        purpose: cluster.purpose,
+        confidence: cluster.confidence,
+        source: cluster.source,
+      })
+    ) {
+      saveLocationOverride(cluster.lat, cluster.lon, {
+        label: cluster.label,
+        purpose: cluster.purpose,
+        confidence: cluster.confidence,
+        source: "auto-saved",
+      });
+    }
+  }
 }
 
 export async function improveImportedTripLabels(
@@ -334,17 +679,28 @@ export async function improveImportedTripLabels(
   }
 
   detectHome(clusters);
+  applySavedLocationOverrides(clusters);
 
   let lookedUp = 0;
   let fromCache = 0;
   let skipped = 0;
 
-  const needsLookup = clusters.filter(
-    (cluster) =>
-      cluster.purpose !== "home" &&
-      cluster.points.length >= 2 &&
-      weakLabel(cluster.label, cluster.purpose, cluster.confidence),
-  );
+  const needsLookup = clusters
+    .filter(
+      (cluster) =>
+        cluster.purpose !== "home" &&
+        cluster.source !== "user-override" &&
+        cluster.source !== "auto-saved" &&
+        cluster.points.length >= 2 &&
+        weakLabel(cluster.label, cluster.purpose, cluster.confidence),
+    )
+    .sort((a, b) => {
+      // Prioritize likely school clusters, then frequent clusters.
+      const aSchool = clusterSchoolPattern(a);
+      const bSchool = clusterSchoolPattern(b);
+      return bSchool - aSchool || b.points.length - a.points.length;
+    })
+    .slice(0, MAX_LOOKUP_CLUSTERS);
 
   // Do not leave raw geo: coordinates visible for one-off clusters.
   // We skip API lookups for these to avoid long imports, but still give them readable fallback names.
@@ -353,6 +709,7 @@ export async function improveImportedTripLabels(
       cluster.label = `Unknown Area ${cluster.id.replace("cluster-", "")}`;
       cluster.purpose = cluster.purpose === "home" ? "home" : "unknown";
       cluster.confidence = cluster.confidence === "high" ? "high" : "low";
+      cluster.source = "fallback";
     }
   }
 
@@ -370,8 +727,9 @@ export async function improveImportedTripLabels(
         cluster.confidence = result.confidence;
         cluster.source = result.source;
 
-        if (result.fromCache) fromCache += 1;
-        else {
+        if (result.fromCache) {
+          fromCache += 1;
+        } else {
           lookedUp += 1;
           await sleep(LOOKUP_DELAY_MS);
         }
@@ -380,7 +738,6 @@ export async function improveImportedTripLabels(
       }
     } catch {
       skipped += 1;
-      break;
     }
   }
 
@@ -393,6 +750,8 @@ export async function improveImportedTripLabels(
         : best;
     }, undefined);
   };
+
+  autoSaveHighConfidenceLocations(clusters);
 
   const improved = trips.map((trip) => {
     const start = clusterForPoint(trip.startLat, trip.startLon);
@@ -411,6 +770,8 @@ export async function improveImportedTripLabels(
       endPurpose,
       startConfidence: start?.confidence ?? trip.startConfidence,
       endConfidence: end?.confidence ?? trip.endConfidence,
+      startSource: start?.source ?? trip.startSource,
+      endSource: end?.source ?? trip.endSource,
       routeType: chooseRouteType(startPurpose, endPurpose, trip.routeType),
     };
   });
@@ -427,4 +788,3 @@ export async function improveImportedTripLabels(
     skipped,
   };
 }
-

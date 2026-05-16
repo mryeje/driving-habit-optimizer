@@ -33,6 +33,8 @@ export interface Trip {
   endPurpose?: RouteType;
   startConfidence?: "high" | "medium" | "low";
   endConfidence?: "high" | "medium" | "low";
+  startSource?: string;
+  endSource?: string;
 }
 
 export const sampleTrips: Trip[] = [

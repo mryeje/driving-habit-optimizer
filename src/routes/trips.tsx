@@ -40,6 +40,7 @@ import { parseTripsCsv, SAMPLE_CSV } from "@/lib/csv";
 import { parseGoogleTimelineJson } from "@/lib/google-timeline";
 import { improveImportedTripLabels } from "@/lib/location-labeling";
 import type { RouteType } from "@/lib/sample-data";
+import { saveLocationOverride } from "@/lib/location-overrides";
 
 export const Route = createFileRoute("/trips")({
   component: TripsPage,
@@ -57,6 +58,98 @@ const routeTypeColor: Record<string, string> = {
   work: "bg-muted text-muted-foreground border-transparent",
   unknown: "bg-yellow-500/15 text-yellow-700 border-yellow-500/20",
 };
+
+function editLocationLabel(args: {
+  lat?: number;
+  lon?: number;
+  currentLabel: string;
+  currentType: RouteType;
+}) {
+  if (!Number.isFinite(args.lat) || !Number.isFinite(args.lon)) return;
+
+  const label = window.prompt("Location name:", args.currentLabel);
+  if (!label || !label.trim()) return;
+
+  const purposeRaw = window.prompt(
+    "Purpose: school, errand, medical, sports, home, work, unknown",
+    args.currentType,
+  );
+
+  const validTypes: RouteType[] = [
+    "commute",
+    "errand",
+    "fastest",
+    "smooth-flow",
+    "school",
+    "sports",
+    "medical",
+    "home",
+    "work",
+    "unknown",
+  ];
+
+  const purpose = validTypes.includes((purposeRaw ?? "").trim() as RouteType)
+    ? ((purposeRaw ?? "").trim() as RouteType)
+    : args.currentType;
+
+  saveLocationOverride(args.lat!, args.lon!, {
+    label: label.trim(),
+    purpose,
+    confidence: "high",
+    source: "user-override",
+  });
+
+  const rawTrips = localStorage.getItem("dho-trips-v1");
+
+  if (rawTrips) {
+    try {
+      const trips = JSON.parse(rawTrips);
+      const roundedLat = args.lat!.toFixed(5);
+      const roundedLon = args.lon!.toFixed(5);
+
+      const updated = trips.map((trip: any) => {
+        const startMatch =
+          typeof trip.startLat === "number" &&
+          typeof trip.startLon === "number" &&
+          trip.startLat.toFixed(5) === roundedLat &&
+          trip.startLon.toFixed(5) === roundedLon;
+
+        const endMatch =
+          typeof trip.endLat === "number" &&
+          typeof trip.endLon === "number" &&
+          trip.endLat.toFixed(5) === roundedLat &&
+          trip.endLon.toFixed(5) === roundedLon;
+
+        return {
+          ...trip,
+          ...(startMatch
+            ? {
+                startLabel: label.trim(),
+                startPurpose: purpose,
+                startConfidence: "high",
+                startSource: "user-override",
+              }
+            : {}),
+          ...(endMatch
+            ? {
+                endLabel: label.trim(),
+                endPurpose: purpose,
+                endConfidence: "high",
+                endSource: "user-override",
+                routeType: purpose,
+              }
+            : {}),
+        };
+      });
+
+      localStorage.setItem("dho-trips-v1", JSON.stringify(updated));
+    } catch {
+      // ignore local update failure; future imports will still use the override
+    }
+  }
+
+  window.location.reload();
+}
 
 const routeTypes: RouteType[] = [
   "commute",
@@ -103,6 +196,8 @@ function TripsPage() {
   const [open, setOpen] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [importStatus, setImportStatus] = useState<string | null>(null);
+  const [isImporting, setIsImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm());
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -144,6 +239,11 @@ function TripsPage() {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
+
+    setIsImporting(true);
+    setImportProgress("Reading import file...");
+    setImportStatus(null);
+
     try {
       const text = await file.text();
       const trimmed = text.trim();
@@ -153,32 +253,48 @@ function TripsPage() {
         trimmed.startsWith("[") ||
         trimmed.startsWith("{");
 
+      setImportProgress(isJson ? "Parsing Google Timeline JSON..." : "Parsing CSV...");
       const result = isJson ? parseGoogleTimelineJson(text) : parseTripsCsv(text);
 
       if (result.errors.length) {
-        toast.error(result.errors.join(" "));
-        setImportStatus(result.errors.join(" "));
+        const msg = result.errors.join(" ");
+        toast.error(msg);
+        setImportStatus(msg);
+        setImportProgress(null);
         return;
       }
 
+      setImportProgress("Clustering locations and detecting Home...");
       setImportStatus(isJson ? "Processing Google Timeline JSON..." : "Processing imported trips...");
-      const improved = await improveImportedTripLabels(result.trips, setImportStatus);
 
+      const improved = await improveImportedTripLabels(result.trips, (message) => {
+        setImportProgress(message);
+        setImportStatus(message);
+      });
+
+      setImportProgress("Saving trips...");
       const { added, duplicates } = addTrips(improved.trips);
+
       const dupPart = duplicates ? ` Skipped ${duplicates} duplicate${duplicates === 1 ? "" : "s"}.` : "";
       const labelPart =
         improved.clusters > 0
           ? ` Named ${improved.clusters} location cluster${improved.clusters === 1 ? "" : "s"} (${improved.lookedUp} lookup${improved.lookedUp === 1 ? "" : "s"}, ${improved.fromCache} cached).`
           : "";
+
       const invalidLabel = isJson ? "non-driving/noisy record" : "invalid row";
       const msg = `Imported ${added} trip${added === 1 ? "" : "s"}. Ignored ${result.invalid} ${invalidLabel}${result.invalid === 1 ? "" : "s"}.${dupPart}${labelPart}`;
+
       setImportStatus(msg);
+      setImportProgress("Import complete.");
       if (added > 0) toast.success(msg);
       else toast.error(msg);
     } catch {
-      const msg = "Could not read the CSV file.";
+      const msg = "Could not read or process the import file.";
       setImportStatus(msg);
+      setImportProgress(null);
       toast.error(msg);
+    } finally {
+      setIsImporting(false);
     }
   };
 
@@ -216,6 +332,7 @@ function TripsPage() {
           </Button>
           <Button
             variant="ghost"
+            disabled={isImporting}
             onClick={() => {
               loadDemoData();
               toast.success("Demo data loaded");
@@ -223,11 +340,11 @@ function TripsPage() {
           >
             Load Demo Data
           </Button>
-          <Button variant="outline" onClick={onPickFile}>
+          <Button variant="outline" onClick={onPickFile} disabled={isImporting}>
             <Upload className="h-4 w-4" />
             Import CSV
           </Button>
-          <Button onClick={() => setOpen(true)}>
+          <Button onClick={() => setOpen(true)} disabled={isImporting}>
             <Plus className="h-4 w-4" />
             Add Trip
           </Button>
@@ -315,6 +432,23 @@ function TripsPage() {
 
       <DateRangeFilter />
 
+      {isImporting && (
+        <Card className="mb-4 border-primary/30 bg-primary/5 p-5 shadow-sm">
+          <div className="flex items-center gap-4">
+            <div className="h-10 w-10 shrink-0 animate-spin rounded-full border-4 border-primary/25 border-t-primary" />
+            <div>
+              <h2 className="text-base font-semibold">Importing and labeling trips...</h2>
+              <p className="text-sm text-muted-foreground">
+                {importProgress ?? "Working?"}
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Matching locations and preparing your trip data.
+              </p>
+            </div>
+          </div>
+        </Card>
+      )}
+
       {importStatus && (
         <div className="mb-4 rounded-lg border border-border bg-secondary/40 px-4 py-3 text-sm text-muted-foreground">
           {importStatus}
@@ -350,8 +484,74 @@ function TripsPage() {
               {trips.map((t) => (
                 <tr key={t.id} className="border-t border-border hover:bg-secondary/40">
                   <td className="px-4 py-3 whitespace-nowrap">{t.weekday} {t.date.slice(5)}</td>
-                  <td className="px-4 py-3">{t.startLabel}</td>
-                  <td className="px-4 py-3">{t.endLabel}</td>
+                  <td className="px-4 py-3">
+                    <div>{t.startLabel}</div>
+                    {(t.startConfidence || t.startSource) && (
+                      <div className="text-xs text-muted-foreground">
+                        {t.startConfidence ?? "?"} | {t.startSource ?? "unknown"}
+                      </div>
+                    )}
+                    {typeof t.startLat === "number" && typeof t.startLon === "number" && (
+                      <a
+                        className="text-xs text-primary underline-offset-2 hover:underline"
+                        href={`https://www.google.com/maps/search/?api=1&query=${t.startLat},${t.startLon}`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Map
+                      </a>
+                    )}
+                    {typeof t.startLat === "number" && typeof t.startLon === "number" && (
+                      <button
+                        className="ml-2 text-xs text-primary underline-offset-2 hover:underline"
+                        type="button"
+                        onClick={() =>
+                          editLocationLabel({
+                            lat: t.startLat,
+                            lon: t.startLon,
+                            currentLabel: t.startLabel,
+                            currentType: t.routeType,
+                          })
+                        }
+                      >
+                        Edit
+                      </button>
+                    )}
+                  </td>
+                  <td className="px-4 py-3">
+                    <div>{t.endLabel}</div>
+                    {(t.endConfidence || t.endSource) && (
+                      <div className="text-xs text-muted-foreground">
+                        {t.endConfidence ?? "?"} | {t.endSource ?? "unknown"}
+                      </div>
+                    )}
+                    {typeof t.endLat === "number" && typeof t.endLon === "number" && (
+                      <a
+                        className="text-xs text-primary underline-offset-2 hover:underline"
+                        href={`https://www.google.com/maps/search/?api=1&query=${t.endLat},${t.endLon}`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Map
+                      </a>
+                    )}
+                    {typeof t.endLat === "number" && typeof t.endLon === "number" && (
+                      <button
+                        className="ml-2 text-xs text-primary underline-offset-2 hover:underline"
+                        type="button"
+                        onClick={() =>
+                          editLocationLabel({
+                            lat: t.endLat,
+                            lon: t.endLon,
+                            currentLabel: t.endLabel,
+                            currentType: t.routeType,
+                          })
+                        }
+                      >
+                        Edit
+                      </button>
+                    )}
+                  </td>
                   <td className="px-4 py-3 tabular-nums">{t.departure}</td>
                   <td className="px-4 py-3 tabular-nums">{t.arrival}</td>
                   <td className="px-4 py-3 text-right tabular-nums">{t.distanceKm.toFixed(1)} km</td>
@@ -369,4 +569,5 @@ function TripsPage() {
     </AppLayout>
   );
 }
+
 
