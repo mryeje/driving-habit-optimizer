@@ -346,6 +346,16 @@ export async function improveImportedTripLabels(
       weakLabel(cluster.label, cluster.purpose, cluster.confidence),
   );
 
+  // Do not leave raw geo: coordinates visible for one-off clusters.
+  // We skip API lookups for these to avoid long imports, but still give them readable fallback names.
+  for (const cluster of clusters) {
+    if (cluster.label.toLowerCase().startsWith("geo:")) {
+      cluster.label = `Unknown Area ${cluster.id.replace("cluster-", "")}`;
+      cluster.purpose = cluster.purpose === "home" ? "home" : "unknown";
+      cluster.confidence = cluster.confidence === "high" ? "high" : "low";
+    }
+  }
+
   for (let i = 0; i < needsLookup.length; i++) {
     const cluster = needsLookup[i];
 
@@ -417,3 +427,4 @@ export async function improveImportedTripLabels(
     skipped,
   };
 }
+

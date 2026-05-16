@@ -37,6 +37,7 @@ import { useAllTrips, addTrip, addTrips, clearTrips, durationFromTimes, loadDemo
 import { useDateRange, filterTripsByRange } from "@/lib/date-range";
 import { DateRangeFilter } from "@/components/DateRangeFilter";
 import { parseTripsCsv, SAMPLE_CSV } from "@/lib/csv";
+import { parseGoogleTimelineJson } from "@/lib/google-timeline";
 import { improveImportedTripLabels } from "@/lib/location-labeling";
 import type { RouteType } from "@/lib/sample-data";
 
@@ -145,14 +146,22 @@ function TripsPage() {
     if (!file) return;
     try {
       const text = await file.text();
-      const result = parseTripsCsv(text);
+      const trimmed = text.trim();
+      const isJson =
+        file.name.toLowerCase().endsWith(".json") ||
+        file.type === "application/json" ||
+        trimmed.startsWith("[") ||
+        trimmed.startsWith("{");
+
+      const result = isJson ? parseGoogleTimelineJson(text) : parseTripsCsv(text);
+
       if (result.errors.length) {
         toast.error(result.errors.join(" "));
         setImportStatus(result.errors.join(" "));
         return;
       }
 
-      setImportStatus("Processing imported trips...");
+      setImportStatus(isJson ? "Processing Google Timeline JSON..." : "Processing imported trips...");
       const improved = await improveImportedTripLabels(result.trips, setImportStatus);
 
       const { added, duplicates } = addTrips(improved.trips);
@@ -161,7 +170,8 @@ function TripsPage() {
         improved.clusters > 0
           ? ` Named ${improved.clusters} location cluster${improved.clusters === 1 ? "" : "s"} (${improved.lookedUp} lookup${improved.lookedUp === 1 ? "" : "s"}, ${improved.fromCache} cached).`
           : "";
-      const msg = `Imported ${added} trip${added === 1 ? "" : "s"}. Ignored ${result.invalid} invalid row${result.invalid === 1 ? "" : "s"}.${dupPart}${labelPart}`;
+      const invalidLabel = isJson ? "non-driving/noisy record" : "invalid row";
+      const msg = `Imported ${added} trip${added === 1 ? "" : "s"}. Ignored ${result.invalid} ${invalidLabel}${result.invalid === 1 ? "" : "s"}.${dupPart}${labelPart}`;
       setImportStatus(msg);
       if (added > 0) toast.success(msg);
       else toast.error(msg);
@@ -197,7 +207,7 @@ function TripsPage() {
           <input
             ref={fileInputRef}
             type="file"
-            accept=".csv,text/csv"
+            accept=".csv,.json,text/csv,application/json"
             className="hidden"
             onChange={onFileChange}
           />
