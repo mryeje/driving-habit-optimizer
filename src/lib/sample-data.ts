@@ -1,4 +1,14 @@
-export type RouteType = "fastest" | "smooth-flow" | "errand" | "commute";
+export type RouteType =
+  | "fastest"
+  | "smooth-flow"
+  | "errand"
+  | "commute"
+  | "school"
+  | "sports"
+  | "medical"
+  | "home"
+  | "work"
+  | "unknown";
 
 export interface Trip {
   id: string;
@@ -31,3 +41,4 @@ export const sampleTrips: Trip[] = [
   { id: "t15", date: "2026-05-10", weekday: "Sun", startLabel: "Home", endLabel: "Park", departure: "14:00", arrival: "14:18", distanceKm: 8.2, durationMin: 18, routeType: "fastest" },
   { id: "t16", date: "2026-05-10", weekday: "Sun", startLabel: "Park", endLabel: "Home", departure: "16:30", arrival: "16:49", distanceKm: 8.2, durationMin: 19, routeType: "fastest" },
 ];
+

@@ -80,13 +80,28 @@ function isFlexibleLabel(label: string): boolean {
 }
 
 function tripIsObligation(t: Trip): boolean {
-  if (t.routeType === "commute") return true;
+  const obligationTypes = new Set([
+    "commute",
+    "school",
+    "medical",
+    "home",
+    "work",
+    "sports",
+  ]);
+
+  if (obligationTypes.has(t.routeType)) return true;
+
   return isObligationLabel(t.startLabel) || isObligationLabel(t.endLabel);
 }
 
 function tripIsFlexible(t: Trip): boolean {
   if (tripIsObligation(t)) return false;
+
   if (t.routeType === "errand") return true;
+
+  // Unknown should not be treated as confidently actionable.
+  if (t.routeType === "unknown") return false;
+
   return isFlexibleLabel(t.startLabel) || isFlexibleLabel(t.endLabel);
 }
 
@@ -551,3 +566,4 @@ export function topRecommendation(s: Settings, trips: Trip[] = sampleTrips): Ins
   const real = all.filter((i) => i.id !== "not-enough-data" && i.actionability === "actionable" && i.impact > 0);
   return real[0] ?? null;
 }
+

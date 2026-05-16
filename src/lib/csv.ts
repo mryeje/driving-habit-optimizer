@@ -1,7 +1,18 @@
 import type { RouteType } from "./sample-data";
 import type { NewTripInput } from "./trips-store";
 
-const VALID_TYPES: RouteType[] = ["commute", "errand", "fastest", "smooth-flow"];
+const VALID_TYPES: RouteType[] = [
+  "commute",
+  "errand",
+  "fastest",
+  "smooth-flow",
+  "school",
+  "sports",
+  "medical",
+  "home",
+  "work",
+  "unknown",
+];
 
 export interface CsvParseResult {
   trips: NewTripInput[];
@@ -119,3 +130,4 @@ export const SAMPLE_CSV = `date,start,end,departure_time,arrival_time,distance_k
 2026-05-12,Home,Work,07:50,08:18,18.4,smooth-flow
 2026-05-12,Work,Home,17:05,17:45,18.6,commute
 `;
+
