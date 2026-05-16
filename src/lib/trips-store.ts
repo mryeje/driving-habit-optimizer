@@ -81,6 +81,18 @@ export interface NewTripInput {
   arrival: string;
   distanceKm: number;
   routeType: RouteType;
+
+  // Optional richer import metadata
+  startLat?: number;
+  startLon?: number;
+  endLat?: number;
+  endLon?: number;
+  startClusterId?: string;
+  endClusterId?: string;
+  startPurpose?: RouteType;
+  endPurpose?: RouteType;
+  startConfidence?: "high" | "medium" | "low";
+  endConfidence?: "high" | "medium" | "low";
 }
 
 function buildTrip(input: NewTripInput): Trip {
@@ -95,6 +107,17 @@ function buildTrip(input: NewTripInput): Trip {
     distanceKm: input.distanceKm,
     durationMin: durationFromTimes(input.departure, input.arrival),
     routeType: input.routeType,
+
+    startLat: input.startLat,
+    startLon: input.startLon,
+    endLat: input.endLat,
+    endLon: input.endLon,
+    startClusterId: input.startClusterId,
+    endClusterId: input.endClusterId,
+    startPurpose: input.startPurpose,
+    endPurpose: input.endPurpose,
+    startConfidence: input.startConfidence,
+    endConfidence: input.endConfidence,
   };
 }
 
@@ -105,8 +128,28 @@ export function addTrip(input: NewTripInput) {
   emit();
 }
 
-function tripKey(t: { date: string; departure: string; startLabel: string; endLabel: string; distanceKm: number }) {
-  return `${t.date}|${t.departure}|${t.startLabel.toLowerCase()}|${t.endLabel.toLowerCase()}|${t.distanceKm.toFixed(2)}`;
+function tripKey(t: {
+  date: string;
+  departure: string;
+  startLabel: string;
+  endLabel: string;
+  distanceKm: number;
+  startLat?: number;
+  startLon?: number;
+  endLat?: number;
+  endLon?: number;
+}) {
+  const start =
+    Number.isFinite(t.startLat) && Number.isFinite(t.startLon)
+      ? `${t.startLat?.toFixed(5)},${t.startLon?.toFixed(5)}`
+      : t.startLabel.toLowerCase();
+
+  const end =
+    Number.isFinite(t.endLat) && Number.isFinite(t.endLon)
+      ? `${t.endLat?.toFixed(5)},${t.endLon?.toFixed(5)}`
+      : t.endLabel.toLowerCase();
+
+  return `${t.date}|${t.departure}|${start}|${end}|${t.distanceKm.toFixed(2)}`;
 }
 
 export function addTrips(inputs: NewTripInput[]): { added: number; duplicates: number } {
@@ -154,4 +197,5 @@ export function useAllTrips(): Trip[] {
 export function getAllTripsSnapshot(): Trip[] {
   return [...userTrips];
 }
+
 

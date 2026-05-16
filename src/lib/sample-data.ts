@@ -21,6 +21,18 @@ export interface Trip {
   distanceKm: number;
   durationMin: number;
   routeType: RouteType;
+
+  // Optional richer import metadata
+  startLat?: number;
+  startLon?: number;
+  endLat?: number;
+  endLon?: number;
+  startClusterId?: string;
+  endClusterId?: string;
+  startPurpose?: RouteType;
+  endPurpose?: RouteType;
+  startConfidence?: "high" | "medium" | "low";
+  endConfidence?: "high" | "medium" | "low";
 }
 
 export const sampleTrips: Trip[] = [
@@ -41,4 +53,5 @@ export const sampleTrips: Trip[] = [
   { id: "t15", date: "2026-05-10", weekday: "Sun", startLabel: "Home", endLabel: "Park", departure: "14:00", arrival: "14:18", distanceKm: 8.2, durationMin: 18, routeType: "fastest" },
   { id: "t16", date: "2026-05-10", weekday: "Sun", startLabel: "Park", endLabel: "Home", departure: "16:30", arrival: "16:49", distanceKm: 8.2, durationMin: 19, routeType: "fastest" },
 ];
+
 
