@@ -37,6 +37,7 @@ import { useAllTrips, addTrip, addTrips, clearTrips, durationFromTimes, loadDemo
 import { useDateRange, filterTripsByRange } from "@/lib/date-range";
 import { DateRangeFilter } from "@/components/DateRangeFilter";
 import { parseTripsCsv, SAMPLE_CSV } from "@/lib/csv";
+import { improveImportedTripLabels } from "@/lib/location-labeling";
 import type { RouteType } from "@/lib/sample-data";
 
 export const Route = createFileRoute("/trips")({
@@ -150,9 +151,17 @@ function TripsPage() {
         setImportStatus(result.errors.join(" "));
         return;
       }
-      const { added, duplicates } = addTrips(result.trips);
+
+      setImportStatus("Processing imported trips...");
+      const improved = await improveImportedTripLabels(result.trips, setImportStatus);
+
+      const { added, duplicates } = addTrips(improved.trips);
       const dupPart = duplicates ? ` Skipped ${duplicates} duplicate${duplicates === 1 ? "" : "s"}.` : "";
-      const msg = `Imported ${added} trip${added === 1 ? "" : "s"}. Ignored ${result.invalid} invalid row${result.invalid === 1 ? "" : "s"}.${dupPart}`;
+      const labelPart =
+        improved.clusters > 0
+          ? ` Named ${improved.clusters} location cluster${improved.clusters === 1 ? "" : "s"} (${improved.lookedUp} lookup${improved.lookedUp === 1 ? "" : "s"}, ${improved.fromCache} cached).`
+          : "";
+      const msg = `Imported ${added} trip${added === 1 ? "" : "s"}. Ignored ${result.invalid} invalid row${result.invalid === 1 ? "" : "s"}.${dupPart}${labelPart}`;
       setImportStatus(msg);
       if (added > 0) toast.success(msg);
       else toast.error(msg);
