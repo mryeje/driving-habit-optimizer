@@ -14,7 +14,6 @@ const VALID_TYPES: RouteType[] = [
   "unknown",
 ];
 
-const OBLIGATION_TYPES = new Set<RouteType>(["home", "work", "school", "medical", "sports"]);
 const WEAK_TYPES = new Set<RouteType>(["home", "work", "unknown"]);
 
 export interface CsvParseResult {
@@ -38,8 +37,10 @@ function splitCsvLine(line: string): string[] {
   const out: string[] = [];
   let cur = "";
   let inQuotes = false;
+
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
+
     if (c === '"') {
       if (inQuotes && line[i + 1] === '"') {
         cur += '"';
@@ -54,6 +55,7 @@ function splitCsvLine(line: string): string[] {
       cur += c;
     }
   }
+
   out.push(cur);
   return out.map((s) => s.trim());
 }
@@ -65,6 +67,13 @@ function normalizeTime(v: string): string | null {
   if (!TIME_RE.test(v)) return null;
   const [h, m] = v.split(":");
   return `${h.padStart(2, "0")}:${m}`;
+}
+
+function csvDurationFromTimes(departure: string, arrival: string): number {
+  const [dh, dm] = departure.split(":").map(Number);
+  const [ah, am] = arrival.split(":").map(Number);
+  const diff = ah * 60 + am - (dh * 60 + dm);
+  return diff < 0 ? diff + 24 * 60 : diff;
 }
 
 function normalizeRouteType(v: string | undefined): RouteType | undefined {
@@ -80,14 +89,20 @@ function optionalNumber(v: string | undefined): number | undefined {
 
 function optionalConfidence(v: string | undefined): "high" | "medium" | "low" | undefined {
   const normalized = (v ?? "").trim().toLowerCase();
-  if (normalized === "high" || normalized === "medium" || normalized === "low") return normalized;
+  if (normalized === "high" || normalized === "medium" || normalized === "low") {
+    return normalized;
+  }
   return undefined;
 }
 
 function inferPurposeFromLabel(label: string): RouteType {
   const l = label.toLowerCase();
 
-  if (["school", "elementary", "middle school", "high school", "college", "university"].some((x) => l.includes(x))) {
+  if (
+    ["school", "elementary", "middle school", "high school", "college", "university"].some((x) =>
+      l.includes(x),
+    )
+  ) {
     return "school";
   }
 
@@ -119,6 +134,9 @@ function inferPurposeFromLabel(label: string): RouteType {
       "hardware",
       "pets",
       "dollarama",
+      "freshii",
+      "irving",
+      "ultramar",
     ].some((x) => l.includes(x))
   ) {
     return "errand";
@@ -139,28 +157,20 @@ function chooseRouteType(args: {
 }): RouteType {
   const { rawRouteType, startLabel, endLabel, startPurpose, endPurpose } = args;
 
-  // If the CSV says the route is a meaningful non-home purpose, trust it.
+  const start = startPurpose ?? inferPurposeFromLabel(startLabel);
+  const end = endPurpose ?? inferPurposeFromLabel(endLabel);
+
+  const meaningful = (p: RouteType | undefined) => Boolean(p && !WEAK_TYPES.has(p));
+
+  if (meaningful(end)) return end;
+
+  if ((end === "home" || end === "work") && meaningful(start)) return start;
+
   if (!WEAK_TYPES.has(rawRouteType)) return rawRouteType;
 
-  // If this is a return-home trip, use the non-home endpoint's purpose.
-  const candidatePurposes = [startPurpose, endPurpose].filter(Boolean) as RouteType[];
-  const meaningful = candidatePurposes.find((p) => !WEAK_TYPES.has(p));
-  if (meaningful) return meaningful;
+  if (start === "home" && end === "home") return "home";
 
-  // Fall back to label inference.
-  const startInferred = inferPurposeFromLabel(startLabel);
-  const endInferred = inferPurposeFromLabel(endLabel);
-  const inferredMeaningful = [startInferred, endInferred].find((p) => !WEAK_TYPES.has(p));
-
-  if (inferredMeaningful) return inferredMeaningful;
-
-  // Keep home only for true home-ish loops.
-  if (rawRouteType === "home" && startInferred === "home" && endInferred === "home") return "home";
-
-  // Unknown stays cautious.
-  if (rawRouteType === "unknown") return "unknown";
-
-  return rawRouteType;
+  return rawRouteType === "unknown" ? "unknown" : rawRouteType;
 }
 
 export function parseTripsCsv(text: string): CsvParseResult {
@@ -175,7 +185,9 @@ export function parseTripsCsv(text: string): CsvParseResult {
   const header = splitCsvLine(lines[0]).map((h) => h.toLowerCase());
   const idx: Record<string, number> = {};
 
-  REQUIRED.forEach((col) => (idx[col] = header.indexOf(col)));
+  REQUIRED.forEach((col) => {
+    idx[col] = header.indexOf(col);
+  });
 
   const missing = REQUIRED.filter((c) => idx[c] === -1);
   if (missing.length) {
@@ -203,7 +215,7 @@ export function parseTripsCsv(text: string): CsvParseResult {
     const startPurpose = normalizeRouteType(getOptional(cells, "start_purpose"));
     const endPurpose = normalizeRouteType(getOptional(cells, "end_purpose"));
 
-    const ok =
+    const baseOk =
       DATE_RE.test(date) &&
       start &&
       end &&
@@ -213,7 +225,20 @@ export function parseTripsCsv(text: string): CsvParseResult {
       distance > 0 &&
       rawRouteType;
 
-    if (!ok) {
+    if (!baseOk) {
+      result.invalid += 1;
+      continue;
+    }
+
+    const durationMin = csvDurationFromTimes(dep!, arr!);
+    const avgSpeedKmh = distance / (durationMin / 60);
+
+    const noisyDuration =
+      durationMin > 240 ||
+      (durationMin > 90 && distance < 15) ||
+      (durationMin > 60 && avgSpeedKmh < 5);
+
+    if (noisyDuration) {
       result.invalid += 1;
       continue;
     }
