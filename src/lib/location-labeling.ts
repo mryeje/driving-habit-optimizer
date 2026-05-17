@@ -765,7 +765,49 @@ function osmPoiScore(args: {
   return score;
 }
 
+// MVP safety limit for Overpass fallback lookups.
+// Keep this low during local testing to avoid rate limiting.
+// For beta/production, replace this with queued/throttled lookup settings.
+const OVERPASS_WEAK_FALLBACK_LIMIT = 8;
+
+
+const OVERPASS_COOLDOWN_KEY = "dho-overpass-cooldown-until";
+
+function overpassOnCooldown() {
+  if (typeof window === "undefined") return false;
+
+  const raw = localStorage.getItem(OVERPASS_COOLDOWN_KEY);
+  if (!raw) return false;
+
+  const until = Number(raw);
+
+  if (!Number.isFinite(until)) {
+    localStorage.removeItem(OVERPASS_COOLDOWN_KEY);
+    return false;
+  }
+
+  if (Date.now() > until) {
+    localStorage.removeItem(OVERPASS_COOLDOWN_KEY);
+    return false;
+  }
+
+  return true;
+}
+
+function setOverpassCooldown(minutes = 15) {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(
+    OVERPASS_COOLDOWN_KEY,
+    String(Date.now() + minutes * 60 * 1000),
+  );
+}
+
+
 async function findBetterPoiFallback(lat: number, lon: number) {
+  if (overpassOnCooldown()) {
+    return null;
+  }
+
   const radiusM = 500;
 
   const query = `
@@ -783,6 +825,11 @@ async function findBetterPoiFallback(lat: number, lon: number) {
       method: "POST",
       body: query,
     });
+
+    if (res.status === 429) {
+      setOverpassCooldown(15);
+      return null;
+    }
 
     if (!res.ok) return null;
 
@@ -845,9 +892,9 @@ async function improveWeakPoiLabelsWithFallback(
 
   let checked = 0;
 
-  for (const cluster of weakClusters.slice(0, 20)) {
+  for (const cluster of weakClusters.slice(0, OVERPASS_WEAK_FALLBACK_LIMIT)) {
     checked += 1;
-    onProgress?.(`Improving weak location labels: ${checked} of ${Math.min(weakClusters.length, 20)}`);
+    onProgress?.(`Improving weak location labels: ${checked} of ${Math.min(weakClusters.length, OVERPASS_WEAK_FALLBACK_LIMIT)}`);
 
     const better = await findBetterPoiFallback(cluster.lat, cluster.lon);
 

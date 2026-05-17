@@ -150,6 +150,48 @@ function matchExample(
   return best?.example ?? null;
 }
 
+
+function weakEndpoint(label: string | undefined, source: string | undefined) {
+  const l = (label ?? "").trim().toLowerCase();
+
+  return (
+    !l ||
+    l.startsWith("geo:") ||
+    l.includes("unknown area") ||
+    l.startsWith("near ") ||
+    l.startsWith("area near ") ||
+    source === "fallback" ||
+    source === "softened" ||
+    source === "activity-endpoint"
+  );
+}
+
+function hardcodedFuzzyTripReject(trip: NewTripInput) {
+  const speed = avgSpeedKmh(trip);
+  const durationMin = minutesBetweenTimes(trip.departure, trip.arrival);
+
+  if (speed === null || durationMin === null) return false;
+
+  const startWeak = weakEndpoint(trip.startLabel, trip.startSource);
+  const endWeak = weakEndpoint(trip.endLabel, trip.endSource);
+  const bothWeak = startWeak && endWeak;
+
+  // Very short, weak-endpoint fragments are usually not meaningful destinations.
+  if (bothWeak && trip.distanceKm <= 1.5 && durationMin <= 5) return true;
+
+  // Slow local movement with weak endpoints is often walking/mixed/noisy.
+  if (bothWeak && trip.distanceKm <= 3 && durationMin >= 8 && speed <= 12) return true;
+
+  // Short local weak fragments with compressed timestamps often appear as pass-throughs.
+  if (bothWeak && trip.distanceKm <= 3 && durationMin <= 8) return true;
+
+  // Long-ish low-speed local weak segments are usually walk/wait/mixed.
+  if (bothWeak && trip.distanceKm <= 6 && durationMin >= 20 && speed <= 15) return true;
+
+  return false;
+}
+
+
 function shouldExcludeTrip(trip: NewTripInput, examples: CalibrationExample[]) {
   const startMatch = matchExample(
     trip.startLat,
@@ -172,6 +214,11 @@ function shouldExcludeTrip(trip: NewTripInput, examples: CalibrationExample[]) {
   const hasBadRecordMatch = matches.some((example) => example.correctionType === "bad_record");
 
   if (hasBadRecordMatch) return true;
+
+  // General learned default from developer calibration:
+  // obvious weak-endpoint local fragments should be removed even before
+  // the user marks every single one.
+  if (hardcodedFuzzyTripReject(trip)) return true;
 
   const suspiciousLocal = isSuspiciousLocalTrip(trip);
 

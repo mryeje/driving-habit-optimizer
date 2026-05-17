@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { AppLayout } from "@/components/AppLayout";
+import { FuzzyReviewModal } from "@/components/FuzzyReviewModal";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -261,6 +262,10 @@ function TripsPage() {
         const msg = result.errors.join(" ");
         toast.error(msg);
         setImportStatus(msg);
+
+      // Prompt a lightweight fuzzy-location review after import.
+      sessionStorage.setItem("dho-show-fuzzy-review", "1");
+      window.dispatchEvent(new Event("dho-open-fuzzy-review"));
         setImportProgress(null);
         return;
       }
@@ -575,6 +580,7 @@ function TripsPage() {
           </table>
         </div>
       </Card>
+          <FuzzyReviewModal />
     </AppLayout>
   );
 }

@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as TripsRouteImport } from './routes/trips'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as InsightsRouteImport } from './routes/insights'
+import { Route as FuzzyLocationsRouteImport } from './routes/fuzzy-locations'
 import { Route as CalibrationRouteImport } from './routes/calibration'
 import { Route as IndexRouteImport } from './routes/index'
 
@@ -30,6 +31,11 @@ const InsightsRoute = InsightsRouteImport.update({
   path: '/insights',
   getParentRoute: () => rootRouteImport,
 } as any)
+const FuzzyLocationsRoute = FuzzyLocationsRouteImport.update({
+  id: '/fuzzy-locations',
+  path: '/fuzzy-locations',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const CalibrationRoute = CalibrationRouteImport.update({
   id: '/calibration',
   path: '/calibration',
@@ -44,6 +50,7 @@ const IndexRoute = IndexRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/calibration': typeof CalibrationRoute
+  '/fuzzy-locations': typeof FuzzyLocationsRoute
   '/insights': typeof InsightsRoute
   '/settings': typeof SettingsRoute
   '/trips': typeof TripsRoute
@@ -51,6 +58,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/calibration': typeof CalibrationRoute
+  '/fuzzy-locations': typeof FuzzyLocationsRoute
   '/insights': typeof InsightsRoute
   '/settings': typeof SettingsRoute
   '/trips': typeof TripsRoute
@@ -59,21 +67,42 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/calibration': typeof CalibrationRoute
+  '/fuzzy-locations': typeof FuzzyLocationsRoute
   '/insights': typeof InsightsRoute
   '/settings': typeof SettingsRoute
   '/trips': typeof TripsRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/calibration' | '/insights' | '/settings' | '/trips'
+  fullPaths:
+    | '/'
+    | '/calibration'
+    | '/fuzzy-locations'
+    | '/insights'
+    | '/settings'
+    | '/trips'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/calibration' | '/insights' | '/settings' | '/trips'
-  id: '__root__' | '/' | '/calibration' | '/insights' | '/settings' | '/trips'
+  to:
+    | '/'
+    | '/calibration'
+    | '/fuzzy-locations'
+    | '/insights'
+    | '/settings'
+    | '/trips'
+  id:
+    | '__root__'
+    | '/'
+    | '/calibration'
+    | '/fuzzy-locations'
+    | '/insights'
+    | '/settings'
+    | '/trips'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   CalibrationRoute: typeof CalibrationRoute
+  FuzzyLocationsRoute: typeof FuzzyLocationsRoute
   InsightsRoute: typeof InsightsRoute
   SettingsRoute: typeof SettingsRoute
   TripsRoute: typeof TripsRoute
@@ -102,6 +131,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof InsightsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/fuzzy-locations': {
+      id: '/fuzzy-locations'
+      path: '/fuzzy-locations'
+      fullPath: '/fuzzy-locations'
+      preLoaderRoute: typeof FuzzyLocationsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/calibration': {
       id: '/calibration'
       path: '/calibration'
@@ -122,6 +158,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   CalibrationRoute: CalibrationRoute,
+  FuzzyLocationsRoute: FuzzyLocationsRoute,
   InsightsRoute: InsightsRoute,
   SettingsRoute: SettingsRoute,
   TripsRoute: TripsRoute,
