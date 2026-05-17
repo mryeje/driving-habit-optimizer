@@ -402,7 +402,7 @@ function FuzzyLocationsPage() {
       correctedPurpose: draft.purpose,
       count: item.count,
       examples: item.examples,
-      note: "Saved from Fuzzy Locations review.",
+      note: "Saved from Review uncertain locations review.",
       offsetM,
     };
 
@@ -442,7 +442,7 @@ function FuzzyLocationsPage() {
     <AppLayout>
       <div className="mx-auto max-w-6xl px-4 py-6">
         <div className="mb-6">
-          <h1 className="text-2xl font-semibold">Fuzzy Locations</h1>
+          <h1 className="text-2xl font-semibold">Review uncertain locations</h1>
           <p className="text-sm text-muted-foreground">
             Review repeated places where the app is not confident. Fix a place once and future imports will reuse it.
           </p>

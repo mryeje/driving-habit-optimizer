@@ -108,6 +108,27 @@ export function FuzzyReviewModal({ openSignal = 0 }: FuzzyReviewModalProps) {
     };
   }, [open, item?.id]);
 
+
+  useEffect(() => {
+    if (!openSignal) return;
+
+    const trips = loadTrips();
+    const fresh = buildFuzzyLocations(trips);
+
+    console.info("DHO fuzzy modal openSignal received", {
+      openSignal,
+      fuzzyCount: fresh.length,
+      trips: trips.length,
+      first: fresh[0],
+    });
+
+    if (fresh.length > 0) {
+      setRefreshKey((v) => v + 1);
+      setIndex(0);
+      setOpen(true);
+    }
+  }, [openSignal]);
+
   if (!open || !item) return null;
 
   const draft = drafts[item.id] ?? {
@@ -183,12 +204,15 @@ export function FuzzyReviewModal({ openSignal = 0 }: FuzzyReviewModalProps) {
         <div className="border-b border-border px-5 py-4">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <h2 className="text-xl font-semibold">
-                Review fuzzy location {index + 1} of {fuzzyLocations.length}
-              </h2>
-              <p className="text-sm text-muted-foreground">
-                The app found a repeated place that may need a quick decision.
-              </p>
+              
+              <div className="rounded-xl border border-yellow-300 bg-yellow-50 px-4 py-3 text-yellow-950 shadow-sm">
+            <p className="text-lg font-bold leading-snug">
+              We found a place you visit often, but it could be more than one destination.
+            </p>
+            <p className="mt-1 text-sm leading-relaxed text-yellow-900">
+              Pick the best match from the list below, or type your own name.
+            </p>
+          </div>
             </div>
 
             <button

@@ -40,6 +40,7 @@ import { DateRangeFilter } from "@/components/DateRangeFilter";
 import { parseTripsCsv, SAMPLE_CSV } from "@/lib/csv";
 import { parseGoogleTimelineJson } from "@/lib/google-timeline";
 import { applyCalibrationRulesToTrips } from "@/lib/calibration-rules";
+import { buildFuzzyLocations, loadTrips } from "@/lib/fuzzy-review";
 import { improveImportedTripLabels } from "@/lib/location-labeling";
 import type { RouteType } from "@/lib/sample-data";
 import { saveLocationOverride } from "@/lib/location-overrides";
@@ -192,7 +193,19 @@ const emptyForm = (): FormState => ({
 
 function TripsPage() {
   
-  const [showImportHelp, setShowImportHelp] = useState(false);
+  
+  const openFuzzyReviewAfterImport = () => {
+    // The modal already works from this event manually.
+    // Dispatch it a few times after import because trips/localStorage/state can finish at slightly different moments.
+    [250, 1000, 2500, 5000].forEach((delayMs) => {
+      window.setTimeout(() => {
+        console.info("DHO auto-opening fuzzy review", { delayMs });
+        window.dispatchEvent(new Event("dho-open-fuzzy-review"));
+      }, delayMs);
+    });
+  };
+
+const [showImportHelp, setShowImportHelp] = useState(false);
 const { settings } = useSettings();
   const allTrips = useAllTrips();
   const range = useDateRange();
@@ -265,6 +278,21 @@ const [isImporting, setIsImporting] = useState(false);
         const msg = result.errors.join(" ");
         toast.error(msg);
         setImportStatus(msg);
+      openFuzzyReviewAfterImport();
+
+      window.setTimeout(() => {
+        const fuzzyCount = buildFuzzyLocations(loadTrips()).length;
+
+        console.info("DHO fuzzy auto-open after import", {
+          fuzzyCount,
+          trips: loadTrips().length,
+        });
+
+        if (fuzzyCount > 0) {
+          setFuzzyReviewSignal((v) => v + 1);
+        }
+      }, 1000);
+
 
       // Prompt a lightweight fuzzy-location review after import.
       sessionStorage.setItem("dho-show-fuzzy-review", "1");
@@ -305,12 +333,14 @@ const [isImporting, setIsImporting] = useState(false);
       const msg = `Imported ${added} trip${added === 1 ? "" : "s"}. Ignored ${result.invalid} ${invalidLabel}${result.invalid === 1 ? "" : "s"}.${dupPart}${labelPart}${calibrationPart}`;
 
       setImportStatus(msg);
+      openFuzzyReviewAfterImport();
       setImportProgress("Import complete.");
       if (added > 0) toast.success(msg);
       else toast.error(msg);
     } catch {
       const msg = "Could not read or process the import file.";
       setImportStatus(msg);
+      openFuzzyReviewAfterImport();
       setImportProgress(null);
       toast.error(msg);
     } finally {
@@ -336,7 +366,7 @@ const [isImporting, setIsImporting] = useState(false);
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Trips</h1>
           <p className="text-muted-foreground mt-1">
-            Log trips manually or import CSV or JSON to get started.
+            Log trips manually or import your Google travel history from your phone to get started.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -360,7 +390,7 @@ const [isImporting, setIsImporting] = useState(false);
             variant="outline"
             onClick={() => setShowImportHelp(true)}
           >
-            Need help getting the file?
+            How do I get my Google travel history?
           </Button>
 
           <Button onClick={() => setOpen(true)} disabled={isImporting}>
@@ -592,9 +622,9 @@ const [isImporting, setIsImporting] = useState(false);
           <div className="max-h-[92vh] w-full max-w-3xl overflow-hidden rounded-2xl border border-border bg-background shadow-xl">
             <div className="flex items-center justify-between border-b border-border px-4 py-3">
               <div>
-                <h2 className="text-lg font-semibold">How to get your driving data</h2>
+                <h2 className="text-lg font-semibold">How to get your Google travel history</h2>
                 <p className="text-sm text-muted-foreground">
-                  Export your Google Timeline data, then upload the JSON file here.
+                  Export your travel history from the Google Maps app on your phone, then upload the file here.
                 </p>
               </div>
               <button
@@ -607,9 +637,24 @@ const [isImporting, setIsImporting] = useState(false);
             </div>
 
             <div className="max-h-[78vh] overflow-auto bg-muted/30 p-4">
+
+              <div className="mb-4 rounded-xl border border-border bg-background p-4 text-sm">
+                <h3 className="mb-2 font-semibold">Best method</h3>
+                <ol className="list-decimal space-y-1 pl-5 text-muted-foreground">
+                  <li>Open <strong>Google Maps</strong> on your phone.</li>
+                  <li>Tap your profile picture.</li>
+                  <li>Open <strong>Your Timeline</strong>.</li>
+                  <li>Use the Timeline export / backup / download option.</li>
+                  <li>Upload the exported <strong>location-history.json</strong> file here.</li>
+                </ol>
+                <p className="mt-3 text-xs text-muted-foreground">
+                  Desktop Google Takeout may not show the same Timeline export for every account. The phone export is the main supported path.
+                </p>
+              </div>
+
               <img
-                src="/google-driving-history.png"
-                alt="How to export your Google driving history from Google Takeout"
+                src="/phone-export.png"
+                alt="How to export your Google travel history from Google Maps on your phone"
                 className="mx-auto h-auto w-full max-w-[700px] rounded-xl border border-border bg-white"
               />
             </div>
