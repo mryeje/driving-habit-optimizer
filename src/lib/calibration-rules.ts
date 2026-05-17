@@ -33,7 +33,7 @@ export interface CalibrationApplyResult {
   snappedLocations: number;
 }
 
-const EXCLUDE_MATCH_RADIUS_M = 140;
+const EXCLUDE_MATCH_RADIUS_M = 300;
 const CORRECTION_MATCH_RADIUS_M = 240;
 
 function haversineM(lat1: number, lon1: number, lat2: number, lon2: number) {
@@ -48,6 +48,59 @@ function haversineM(lat1: number, lon1: number, lat2: number, lon2: number) {
     Math.cos(p1) * Math.cos(p2) * Math.sin(d2 / 2) ** 2;
 
   return 2 * r * Math.asin(Math.sqrt(a));
+}
+
+function minutesBetweenTimes(start: string | undefined, end: string | undefined) {
+  if (!start || !end) return null;
+
+  const [sh, sm] = start.split(":").map(Number);
+  const [eh, em] = end.split(":").map(Number);
+
+  if (![sh, sm, eh, em].every(Number.isFinite)) return null;
+
+  let diff = eh * 60 + em - (sh * 60 + sm);
+  if (diff < 0) diff += 24 * 60;
+
+  return diff;
+}
+
+function avgSpeedKmh(trip: NewTripInput) {
+  const durationMin = minutesBetweenTimes(trip.departure, trip.arrival);
+
+  if (!durationMin || durationMin <= 0) return null;
+  if (!Number.isFinite(trip.distanceKm) || trip.distanceKm <= 0) return null;
+
+  return trip.distanceKm / (durationMin / 60);
+}
+
+function isSuspiciousLocalTrip(trip: NewTripInput) {
+  const speed = avgSpeedKmh(trip);
+  const durationMin = minutesBetweenTimes(trip.departure, trip.arrival);
+
+  if (speed === null || durationMin === null) return false;
+
+  const startWeak = /^(geo:|near |area near |unknown)/i.test(trip.startLabel ?? "");
+  const endWeak = /^(geo:|near |area near |unknown)/i.test(trip.endLabel ?? "");
+  const weakEndpoints = startWeak || endWeak;
+
+  // Normal walking/noisy movement.
+  if (speed <= 7 && trip.distanceKm <= 5) return true;
+
+  // Google sometimes compresses walk/noisy segments into very short durations,
+  // causing fake high speeds. Treat short local weak-label segments as suspicious.
+  if (trip.distanceKm <= 2 && durationMin <= 6 && weakEndpoints) return true;
+  if (trip.distanceKm <= 3 && durationMin <= 12 && weakEndpoints) return true;
+
+  // Longer but still local weak-label records are often mixed walking/waiting/pass-through.
+  if (trip.distanceKm <= 5 && durationMin <= 25 && weakEndpoints) return true;
+
+  // Slow short trips are suspicious even if Google called them vehicle.
+  if (speed <= 10 && trip.distanceKm <= 3.5 && durationMin >= 8) return true;
+
+  // Long duration with low speed usually means walking, waiting, or mixed bad segment.
+  if (speed <= 12 && durationMin >= 20 && trip.distanceKm <= 6) return true;
+
+  return false;
 }
 
 function loadCalibrationExamples(): CalibrationExample[] {
@@ -114,9 +167,22 @@ function shouldExcludeTrip(trip: NewTripInput, examples: CalibrationExample[]) {
 
   const matches = [startMatch, endMatch].filter(Boolean) as CalibrationExample[];
 
-  return matches.some((example) =>
-    ["walking", "pass_through", "bad_record"].includes(example.correctionType ?? ""),
-  );
+  const hasWalkingMatch = matches.some((example) => example.correctionType === "walking");
+  const hasPassThroughMatch = matches.some((example) => example.correctionType === "pass_through");
+  const hasBadRecordMatch = matches.some((example) => example.correctionType === "bad_record");
+
+  if (hasBadRecordMatch) return true;
+
+  const suspiciousLocal = isSuspiciousLocalTrip(trip);
+
+  // Walking calibration examples act like local exclusion evidence,
+  // but only for short/noisy/local trips so real drives are not deleted.
+  if (hasWalkingMatch && suspiciousLocal) return true;
+
+  // Pass-through examples are similar, but still require suspicious local behavior.
+  if (hasPassThroughMatch && suspiciousLocal) return true;
+
+  return false;
 }
 
 function applyPointCorrection(args: {
