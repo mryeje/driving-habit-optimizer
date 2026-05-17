@@ -149,5 +149,6 @@ export function shouldAutoSaveLocation(args: {
   if (source === "cache") return false;
 
   // Auto-save only genuinely strong automatic labels.
+  // Road/address labels, cached weak lookups, fallback labels, and softened labels should stay reviewable.
   return ["time-pattern", "overpass"].includes(source);
 }

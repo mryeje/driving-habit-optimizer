@@ -38,6 +38,7 @@ import { useDateRange, filterTripsByRange } from "@/lib/date-range";
 import { DateRangeFilter } from "@/components/DateRangeFilter";
 import { parseTripsCsv, SAMPLE_CSV } from "@/lib/csv";
 import { parseGoogleTimelineJson } from "@/lib/google-timeline";
+import { applyCalibrationRulesToTrips } from "@/lib/calibration-rules";
 import { improveImportedTripLabels } from "@/lib/location-labeling";
 import type { RouteType } from "@/lib/sample-data";
 import { saveLocationOverride } from "@/lib/location-overrides";
@@ -264,10 +265,14 @@ function TripsPage() {
         return;
       }
 
-      setImportProgress("Clustering locations and detecting Home...");
+      setImportProgress("Applying saved calibration examples...");
       setImportStatus(isJson ? "Processing Google Timeline JSON..." : "Processing imported trips...");
 
-      const improved = await improveImportedTripLabels(result.trips, (message) => {
+      const calibrated = applyCalibrationRulesToTrips(result.trips);
+
+      setImportProgress("Clustering locations and detecting Home...");
+
+      const improved = await improveImportedTripLabels(calibrated.trips, (message) => {
         setImportProgress(message);
         setImportStatus(message);
       });
@@ -282,7 +287,11 @@ function TripsPage() {
           : "";
 
       const invalidLabel = isJson ? "non-driving/noisy record" : "invalid row";
-      const msg = `Imported ${added} trip${added === 1 ? "" : "s"}. Ignored ${result.invalid} ${invalidLabel}${result.invalid === 1 ? "" : "s"}.${dupPart}${labelPart}`;
+      const calibrationPart =
+        calibrated.excluded || calibrated.correctedLocations || calibrated.snappedLocations
+          ? ` Calibration applied: excluded ${calibrated.excluded}, corrected ${calibrated.correctedLocations}, snapped ${calibrated.snappedLocations}.`
+          : "";
+      const msg = `Imported ${added} trip${added === 1 ? "" : "s"}. Ignored ${result.invalid} ${invalidLabel}${result.invalid === 1 ? "" : "s"}.${dupPart}${labelPart}${calibrationPart}`;
 
       setImportStatus(msg);
       setImportProgress("Import complete.");
