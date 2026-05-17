@@ -191,14 +191,17 @@ const emptyForm = (): FormState => ({
 });
 
 function TripsPage() {
-  const { settings } = useSettings();
+  
+  const [showImportHelp, setShowImportHelp] = useState(false);
+const { settings } = useSettings();
   const allTrips = useAllTrips();
   const range = useDateRange();
   const trips = filterTripsByRange(allTrips, range);
   const [open, setOpen] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [importStatus, setImportStatus] = useState<string | null>(null);
-  const [isImporting, setIsImporting] = useState(false);
+    const [fuzzyReviewSignal, setFuzzyReviewSignal] = useState(0);
+const [isImporting, setIsImporting] = useState(false);
   const [importProgress, setImportProgress] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm());
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -265,7 +268,10 @@ function TripsPage() {
 
       // Prompt a lightweight fuzzy-location review after import.
       sessionStorage.setItem("dho-show-fuzzy-review", "1");
-      window.dispatchEvent(new Event("dho-open-fuzzy-review"));
+      window.setTimeout(() => {
+        setFuzzyReviewSignal((v) => v + 1);
+        window.dispatchEvent(new Event("dho-open-fuzzy-review"));
+      }, 1500);
         setImportProgress(null);
         return;
       }
@@ -330,7 +336,7 @@ function TripsPage() {
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Trips</h1>
           <p className="text-muted-foreground mt-1">
-            Log trips manually or import a CSV to get started.
+            Log trips manually or import CSV or JSON to get started.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -341,27 +347,27 @@ function TripsPage() {
             className="hidden"
             onChange={onFileChange}
           />
-          <Button variant="ghost" onClick={downloadSample}>
-            Download Sample CSV
-          </Button>
+
           <Button
-            variant="ghost"
+            onClick={() => fileInputRef.current?.click()}
             disabled={isImporting}
-            onClick={() => {
-              loadDemoData();
-              toast.success("Demo data loaded");
-            }}
+            className="font-semibold"
           >
-            Load Demo Data
+            Import driving data
           </Button>
-          <Button variant="outline" onClick={onPickFile} disabled={isImporting}>
-            <Upload className="h-4 w-4" />
-            Import CSV
+
+          <Button
+            variant="outline"
+            onClick={() => setShowImportHelp(true)}
+          >
+            Need help getting the file?
           </Button>
+
           <Button onClick={() => setOpen(true)} disabled={isImporting}>
             <Plus className="h-4 w-4" />
             Add Trip
           </Button>
+
           {allTrips.length > 0 && (
             <Button variant="outline" onClick={() => setConfirmClear(true)}>
               <Trash2 className="h-4 w-4" />
@@ -580,7 +586,38 @@ function TripsPage() {
           </table>
         </div>
       </Card>
-          <FuzzyReviewModal />
+    
+      {showImportHelp && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="max-h-[92vh] w-full max-w-3xl overflow-hidden rounded-2xl border border-border bg-background shadow-xl">
+            <div className="flex items-center justify-between border-b border-border px-4 py-3">
+              <div>
+                <h2 className="text-lg font-semibold">How to get your driving data</h2>
+                <p className="text-sm text-muted-foreground">
+                  Export your Google Timeline data, then upload the JSON file here.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="rounded-md px-3 py-1 text-sm text-muted-foreground hover:bg-muted"
+                onClick={() => setShowImportHelp(false)}
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="max-h-[78vh] overflow-auto bg-muted/30 p-4">
+              <img
+                src="/google-driving-history.png"
+                alt="How to export your Google driving history from Google Takeout"
+                className="mx-auto h-auto w-full max-w-[700px] rounded-xl border border-border bg-white"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      <FuzzyReviewModal openSignal={fuzzyReviewSignal} />
     </AppLayout>
   );
 }

@@ -22,7 +22,11 @@ interface Draft {
   correctedLon: number;
 }
 
-export function FuzzyReviewModal() {
+interface FuzzyReviewModalProps {
+  openSignal?: number;
+}
+
+export function FuzzyReviewModal({ openSignal = 0 }: FuzzyReviewModalProps) {
   const [open, setOpen] = useState(false);
   const [index, setIndex] = useState(0);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -36,6 +40,20 @@ export function FuzzyReviewModal() {
   );
 
   const item = fuzzyLocations[index];
+
+  useEffect(() => {
+    if (!openSignal) return;
+
+    window.setTimeout(() => {
+      const fresh = buildFuzzyLocations(loadTrips());
+
+      if (fresh.length > 0) {
+        setRefreshKey((v) => v + 1);
+        setIndex(0);
+        setOpen(true);
+      }
+    }, 250);
+  }, [openSignal]);
 
   useEffect(() => {
     const openReview = () => {

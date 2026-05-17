@@ -7,6 +7,8 @@ export const CALIBRATION_KEY = "dho-calibration-examples-v1";
 export const PURPOSES: RouteType[] = [
   "school",
   "errand",
+  "grocery",
+  "visit",
   "medical",
   "sports",
   "work",
@@ -300,6 +302,17 @@ function purposeFromOsmTags(tags: Record<string, string | undefined>): RouteType
   if (amenity === "school" || amenity === "college" || amenity === "university" || amenity === "kindergarten") return "school";
   if (amenity === "hospital" || amenity === "clinic" || amenity === "doctors" || amenity === "dentist" || amenity === "pharmacy" || shop === "chemist") return "medical";
   if (leisure === "sports_centre" || leisure === "fitness_centre" || leisure === "stadium" || leisure === "pitch") return "sports";
+  if (
+
+    shop === "supermarket" ||
+    shop === "convenience" ||
+    shop === "greengrocer" ||
+    shop === "grocery" ||
+    shop === "deli" ||
+    shop === "bakery"
+
+  ) return "grocery";
+
   if (shop || amenity === "restaurant" || amenity === "cafe" || amenity === "fast_food" || amenity === "fuel" || amenity === "bank" || tourism === "hotel") return "errand";
 
   return "unknown";

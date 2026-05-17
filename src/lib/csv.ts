@@ -4,6 +4,8 @@ import type { NewTripInput } from "./trips-store";
 const VALID_TYPES: RouteType[] = [
   "commute",
   "errand",
+  "grocery",
+  "visit",
   "fastest",
   "smooth-flow",
   "school",
@@ -139,7 +141,15 @@ function inferPurposeFromLabel(label: string): RouteType {
       "ultramar",
     ].some((x) => l.includes(x))
   ) {
-    return "errand";
+    return "grocery";
+  }
+
+  if (
+    ["friend", "family", "visit", "grandparent", "grandma", "grandpa", "mom", "dad", "parents"].some((x) =>
+      l.includes(x),
+    )
+  ) {
+    return "visit";
   }
 
   if (l === "home" || l.includes("home")) return "home";

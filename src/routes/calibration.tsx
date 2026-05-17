@@ -17,6 +17,8 @@ const CALIBRATION_KEY = "dho-calibration-examples-v1";
 const PURPOSES: RouteType[] = [
   "school",
   "errand",
+  "grocery",
+  "visit",
   "medical",
   "sports",
   "work",

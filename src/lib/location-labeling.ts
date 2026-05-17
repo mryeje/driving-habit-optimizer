@@ -185,7 +185,7 @@ function inferPurpose(label: string, extra = ""): RouteType {
       "shop",
     ].some((x) => l.includes(x))
   ) {
-    return "errand";
+    return "grocery";
   }
 
   if (l === "home" || l.includes(" home")) return "home";
@@ -460,6 +460,7 @@ function scorePoi(element: OverpassElement, cluster: Cluster) {
   let score = Math.max(0, 1500 - distanceM);
 
   if (purpose === "school") score += 5000;
+  else if (purpose === "grocery") score += 3200;
   else if (purpose === "errand") score += 3000;
   else if (purpose === "sports") score += 2600;
   else if (purpose === "medical") score += 2600;
@@ -711,6 +712,19 @@ function purposeFromOsmTags(tags: Record<string, string | undefined>): RouteType
   }
 
   if (
+
+    shop === "supermarket" ||
+    shop === "convenience" ||
+    shop === "greengrocer" ||
+    shop === "grocery" ||
+    shop === "deli" ||
+    shop === "bakery"
+
+  ) {
+    return "grocery";
+  }
+
+  if (
     shop ||
     amenity === "restaurant" ||
     amenity === "cafe" ||
@@ -768,7 +782,7 @@ function osmPoiScore(args: {
 // MVP safety limit for Overpass fallback lookups.
 // Keep this low during local testing to avoid rate limiting.
 // For beta/production, replace this with queued/throttled lookup settings.
-const OVERPASS_WEAK_FALLBACK_LIMIT = 8;
+const OVERPASS_WEAK_FALLBACK_LIMIT = 20;
 
 
 const OVERPASS_COOLDOWN_KEY = "dho-overpass-cooldown-until";
@@ -802,6 +816,13 @@ function setOverpassCooldown(minutes = 15) {
   );
 }
 
+
+
+function wait(ms: number) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+const OVERPASS_REQUEST_DELAY_MS = 2500;
 
 async function findBetterPoiFallback(lat: number, lon: number) {
   if (overpassOnCooldown()) {
@@ -894,7 +915,11 @@ async function improveWeakPoiLabelsWithFallback(
 
   for (const cluster of weakClusters.slice(0, OVERPASS_WEAK_FALLBACK_LIMIT)) {
     checked += 1;
-    onProgress?.(`Improving weak location labels: ${checked} of ${Math.min(weakClusters.length, OVERPASS_WEAK_FALLBACK_LIMIT)}`);
+    onProgress?.(`Improving map labels. This may take a moment: ${checked} of ${Math.min(weakClusters.length, OVERPASS_WEAK_FALLBACK_LIMIT)}`);
+
+    if (checked > 1) {
+      await wait(OVERPASS_REQUEST_DELAY_MS);
+    }
 
     const better = await findBetterPoiFallback(cluster.lat, cluster.lon);
 

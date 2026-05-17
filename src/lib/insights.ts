@@ -97,7 +97,7 @@ function tripIsObligation(t: Trip): boolean {
 function tripIsFlexible(t: Trip): boolean {
   if (tripIsObligation(t)) return false;
 
-  if (t.routeType === "errand") return true;
+  if (t.routeType === "errand" || t.routeType === "grocery" || t.routeType === "visit") return true;
 
   // Unknown should not be treated as confidently actionable.
   if (t.routeType === "unknown") return false;
