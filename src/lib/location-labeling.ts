@@ -664,6 +664,203 @@ function autoSaveHighConfidenceLocations(clusters: Cluster[]) {
   }
 }
 
+
+function weakPoiLabel(label: string | undefined, source?: string) {
+  const l = (label ?? "").trim().toLowerCase();
+
+  return (
+    !l ||
+    l.includes("unknown area") ||
+    l.startsWith("near ") ||
+    l.startsWith("area near ") ||
+    l.startsWith("geo:") ||
+    source === "fallback" ||
+    source === "softened" ||
+    source === "cache"
+  );
+}
+
+function purposeFromOsmTags(tags: Record<string, string | undefined>): RouteType {
+  const amenity = tags.amenity?.toLowerCase();
+  const shop = tags.shop?.toLowerCase();
+  const leisure = tags.leisure?.toLowerCase();
+  const tourism = tags.tourism?.toLowerCase();
+
+  if (amenity === "school" || amenity === "college" || amenity === "university" || amenity === "kindergarten") {
+    return "school";
+  }
+
+  if (
+    amenity === "hospital" ||
+    amenity === "clinic" ||
+    amenity === "doctors" ||
+    amenity === "dentist" ||
+    amenity === "pharmacy" ||
+    shop === "chemist"
+  ) {
+    return "medical";
+  }
+
+  if (
+    leisure === "sports_centre" ||
+    leisure === "pitch" ||
+    leisure === "stadium" ||
+    leisure === "fitness_centre"
+  ) {
+    return "sports";
+  }
+
+  if (
+    shop ||
+    amenity === "restaurant" ||
+    amenity === "cafe" ||
+    amenity === "fast_food" ||
+    amenity === "bank" ||
+    amenity === "fuel" ||
+    tourism === "hotel"
+  ) {
+    return "errand";
+  }
+
+  return "unknown";
+}
+
+function osmPoiScore(args: {
+  tags: Record<string, string | undefined>;
+  distanceM: number;
+}) {
+  const { tags, distanceM } = args;
+
+  let score = 0;
+
+  const name = tags.name?.trim();
+  if (name) score += 100;
+
+  const amenity = tags.amenity?.toLowerCase();
+  const shop = tags.shop?.toLowerCase();
+  const leisure = tags.leisure?.toLowerCase();
+  const building = tags.building?.toLowerCase();
+  const tourism = tags.tourism?.toLowerCase();
+  const highway = tags.highway?.toLowerCase();
+
+  // Strong useful POIs.
+  if (amenity === "school" || amenity === "college" || amenity === "university" || amenity === "kindergarten") score += 90;
+  if (shop) score += 75;
+  if (amenity === "restaurant" || amenity === "cafe" || amenity === "fast_food") score += 70;
+  if (amenity === "pharmacy" || amenity === "clinic" || amenity === "doctors" || amenity === "dentist") score += 75;
+  if (leisure === "sports_centre" || leisure === "fitness_centre" || leisure === "stadium") score += 70;
+  if (tourism === "hotel") score += 55;
+
+  // Named buildings are useful, but weaker than explicit amenities/shops.
+  if (building && name) score += 35;
+
+  // Penalize weak categories that often describe nearby map features, not destinations.
+  if (highway) score -= 100;
+  if (leisure === "park" || leisure === "playground") score -= 30;
+  if (amenity === "parking") score -= 25;
+
+  // Distance penalty. Nearby wins unless a farther POI is much stronger.
+  score -= Math.min(distanceM, 600) / 8;
+
+  return score;
+}
+
+async function findBetterPoiFallback(lat: number, lon: number) {
+  const radiusM = 500;
+
+  const query = `
+    [out:json][timeout:12];
+    (
+      node(around:${radiusM},${lat},${lon})["name"];
+      way(around:${radiusM},${lat},${lon})["name"];
+      relation(around:${radiusM},${lat},${lon})["name"];
+    );
+    out center tags;
+  `;
+
+  try {
+    const res = await fetch("https://overpass-api.de/api/interpreter", {
+      method: "POST",
+      body: query,
+    });
+
+    if (!res.ok) return null;
+
+    const data = await res.json();
+    const elements = Array.isArray(data?.elements) ? data.elements : [];
+
+    let best: {
+      label: string;
+      purpose: RouteType;
+      confidence: Confidence;
+      source: LabelSource;
+      distanceM: number;
+      score: number;
+    } | null = null;
+
+    for (const el of elements) {
+      const tags = (el.tags ?? {}) as Record<string, string | undefined>;
+      const name = tags.name?.trim();
+
+      if (!name) continue;
+
+      const poiLat = typeof el.lat === "number" ? el.lat : el.center?.lat;
+      const poiLon = typeof el.lon === "number" ? el.lon : el.center?.lon;
+
+      if (!Number.isFinite(poiLat) || !Number.isFinite(poiLon)) continue;
+
+      const distanceM = haversineM(lat, lon, poiLat, poiLon);
+      const score = osmPoiScore({ tags, distanceM });
+      const purpose = purposeFromOsmTags(tags);
+
+      // Ignore very weak far matches.
+      if (score < 45) continue;
+
+      if (!best || score > best.score) {
+        best = {
+          label: distanceM <= 120 ? name : `Area near ${name}`,
+          purpose,
+          confidence: distanceM <= 120 ? "high" : distanceM <= 300 ? "medium" : "low",
+          source: "overpass",
+          distanceM,
+          score,
+        };
+      }
+    }
+
+    return best;
+  } catch {
+    return null;
+  }
+}
+
+async function improveWeakPoiLabelsWithFallback(
+  clusters: Cluster[],
+  onProgress?: (message: string) => void,
+) {
+  const weakClusters = clusters.filter((cluster) =>
+    cluster.purpose !== "home" &&
+    weakPoiLabel(cluster.label, cluster.source)
+  );
+
+  let checked = 0;
+
+  for (const cluster of weakClusters.slice(0, 20)) {
+    checked += 1;
+    onProgress?.(`Improving weak location labels: ${checked} of ${Math.min(weakClusters.length, 20)}`);
+
+    const better = await findBetterPoiFallback(cluster.lat, cluster.lon);
+
+    if (!better) continue;
+
+    cluster.label = better.label;
+    cluster.purpose = better.purpose;
+    cluster.confidence = better.confidence;
+    cluster.source = better.source;
+  }
+}
+
+
 export async function improveImportedTripLabels(
   trips: NewTripInput[],
   onProgress?: (message: string) => void,
@@ -750,6 +947,8 @@ export async function improveImportedTripLabels(
         : best;
     }, undefined);
   };
+
+  await improveWeakPoiLabelsWithFallback(clusters, onProgress);
 
   autoSaveHighConfidenceLocations(clusters);
 
